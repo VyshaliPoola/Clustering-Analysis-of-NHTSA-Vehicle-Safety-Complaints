@@ -1,0 +1,271 @@
+---
+title: "Clustering NHTSA Vehicle Complaints to Explore Safety Trends"
+subtitle: " MIS-5470 Practical Computing for Data Analytics"
+author: "Vyshali Poola"
+format:
+  revealjs:
+    theme: default 
+    slide-number: true
+    incremental: false
+    css: styles.css
+    code-fold: false
+    transition: slide
+    title-slide-attributes: 
+      data-background-image: backgroundimage.jpg
+---
+
+## Project Overview {background-image=backgroundimage.jpg}
+
+- Goal: group NHTSA vehicle complaints using clustering  
+- Focus on **Ford, Toyota, Tesla** (2020–2024 model years)  
+- Tools:
+  - **R** for data cleaning + EDA  
+  - **Python** for clustering (K-Means & Hierarchical)
+- Outcome: identify groups of similar complaints based on mileage, year, and severity
+
+---
+
+## Motivation and Research Question {background-image=backgroundimage.jpg}
+
+#### Why this project?
+
+- NHTSA publishes detailed safety complaints from vehicle owners.  
+- Manually reading thousands of complaints is not practical.  
+- I wanted to explore:
+  - Can we group similar complaints by **mileage, model year, and severity**?  
+  - Do different clustering methods (**K-Means vs Hierarchical**) find similar patterns?
+
+---
+
+## Data Source and Scope {.small-slide background-image=backgroundimage.jpg}
+
+##### NHTSA ODI Complaints
+
+- Source: NHTSA Office of Defects Investigation (ODI) complaints, 2020–2024.  
+- Original file: 420,000 complaints, 49 columns, no headers.  
+
+##### Data & Variables Used
+
+- Final filtered sample: 5,400 complaints  
+- Key variables:
+  - `MAKETXT`, `MODELTXT`, `YEARTXT`, `MILES`  
+  - `INJURED`, `DEATHS`  
+  - `CDESCR` (free-text complaint)
+  
+#### Data Cleaning (R)
+
+- Kept only vehicle complaints and selected 13 useful fields  
+- Cleaned text:
+  - Stripped extra spaces  
+  - Dropped very short narratives (< 50 characters)  
+
+---
+
+## Complaints by Model Year {.small-slide background-image=backgroundimage.jpg}
+
+<div style="text-align: center;">
+![](figs/complaints-by-year.png){width=70%}
+</div>
+
+- 2020 has the highest volume of complaints in this subset.  
+- Complaint counts drop in newer years, partly because they have been on the road for less time.
+
+---
+
+## Numeric Relationships (Spearman Correlation) {.small-slide background-image=backgroundimage.jpg}
+
+<div style="text-align: center;">
+![](figs/spearman-corrplot.png){width=35%}
+</div>
+- Strong correlation between:
+  - **Year** and **Date**  
+  - **Injured** and **Deaths**   
+- **Mileage** is only weakly correlated with other numeric variables → useful as an independent feature in clustering.
+
+---
+
+## Mileage Distribution (Overall & by Make) {background-image=backgroundimage.jpg .small-slide}
+
+::: columns
+::: column
+**All vehicles**
+
+![](figs/mileage-hist-all.png){width=90% height=350px}
+:::
+
+::: column
+**By make**
+
+![](figs/mileage-hist-by-make.png){width=90% height=350px}
+:::
+:::
+
+- Complaints mostly occur at **low to moderate mileage**, with a few very high-mileage cases.  
+- The shape is similar across Ford, Toyota, and Tesla, but Ford has more high-mileage complaints.
+
+---
+
+
+## Mileage at Complaint {background-image=backgroundimage.jpg .small-slide}
+
+::: columns
+::: column
+**By make**
+
+![](figs/mileage-box-by-make.png){width=95%}
+:::
+
+::: column
+**By model year**
+
+![](figs/mileage-box-by-year.png){width=95%}
+:::
+:::
+
+- Many outliers at very high mileage.  
+- 2020 models naturally show higher mileage than newer model years.
+
+---
+
+## Handling Outliers (for Visualization) {background-image=backgroundimage.jpg .small-slide}
+
+::: columns
+::: column
+**Capped at 200k**
+
+![](figs/mileage-box-by-make-cap200k.png){width=95%}
+:::
+
+::: column
+**Outliers removed**
+
+![](figs/mileage-box-make-no-outliers.png){width=95%}
+:::
+:::
+
+- Extreme mileage values made the boxplots hard to read.  
+- Temporarily removed outliers **only for plotting**, not for the clustering data itself.
+
+---
+
+
+## Clustering {background-image=backgroundimage.jpg .small-slide}
+
+- After preprocessing, all features were transformed into a numeric, standardized matrix suitable for clustering. 
+- Two clustering algorithms:
+  - **K-Means**  
+  - **Hierarchical clustering**
+- Why clustering?
+  - Helps reveal hidden structure in complaints.  
+  - Identifies groups of complaints that share similar characteristics. 
+- Key question:
+  - Do these methods discover consistent and meaningful clusters?  
+
+---
+
+## Choosing Number of Clusters (K-Means) {background-image=backgroundimage.jpg .small-slide}
+
+![](figs/elbow-plot.png){width=80%}
+
+- Both suggested a good balance at **k = 4** → captures structure without over-fragmenting the data.
+
+---
+
+## Cluster Sizes (K-Means vs Hierarchical) {background-image=backgroundimage.jpg .small-slide}
+
+::: columns
+::: column
+**K-Means**
+
+![](figs/K-Means.png){width=105%}
+:::
+
+::: column
+**Hierarchical**
+
+![](figs/hierarchical-cluster-counts.png){width=95%}
+:::
+:::
+
+- K-Means
+  - Produces one dominant cluster + smaller specialized groups.
+- Hierarchical
+  - Similar pattern but with slightly different distribution across clusters.
+
+---
+
+## Clusters by Vehicle Make (K-Means vs Hierarchical) {background-image=backgroundimage.jpg .small-slide}
+
+::: columns
+::: column
+**K-Means**
+
+![](figs/kmeans-by-make.png){width=95%}
+:::
+
+::: column
+**Hierarchical**
+
+![](figs/hier-clusters-by-make.png){width=95%}
+:::
+:::
+
+
+- Ford complaints are the most diverse and frequent, causing Ford to dominate multiple clusters.
+- Clustering patterns are stable across algorithms, which increases confidence in the findings.
+- Smaller clusters (2 and 3) represent specialized or less frequent complaint types, not tied strongly to any particular manufacturer.
+
+---
+
+## Clusters across Mileage Distribution (K-Means vs Hierarchical) {background-image=backgroundimage.jpg .small-slide}
+
+::: columns
+::: column
+**K-Means**
+
+![](figs/mileage-by-cluster.png){width=95%}
+:::
+
+::: column
+**Hierarchical**
+
+![](figs/mileage-box-hier.png){width=95%}
+:::
+:::
+
+
+- Both methods group complaints by mileage level, showing clear low, mid, and high-mileage clusters.
+- K-Means separates extremes more strongly, while Hierarchical creates smoother transitions between mileage groups.
+
+---
+
+## PCA Visualization {background-image=backgroundimage.jpg .small-slide }
+
+![](figs/pca-kmeans-vs-hier.png){width=80%}
+
+- PCA confirms that clusters are coherent and separable.  
+- Both methods isolate a similar small cluster, while K-Means shows slightly cleaner separation overall.
+
+---
+
+## Summary {background-image=backgroundimage.jpg .small-slide}
+
+
+- Silhouette scores:
+  - **K-Means** = 0.25  
+  - **Hierarchical** = 0.22  
+  
+- Both K-Means and Hierarchical clustering revealed meaningful patterns in NHTSA vehicle complaints based on mileage, model year and component type.
+
+- K-Means performed slightly better, giving clearer separation between complaint groups and a higher silhouette score.
+
+- Clusters highlighted specific complaint patterns, such as low-mileage failures, high-mileage wear out issues and component specific problems.
+
+- These insights can support future analysis, including text based modeling or identifying high risk complaints earlier.
+
+
+---
+
+## <span style="font-size: 100px;">Thank you!</span> {data-background-image="backgroundimage.jpg" class="center middle"}
+
+

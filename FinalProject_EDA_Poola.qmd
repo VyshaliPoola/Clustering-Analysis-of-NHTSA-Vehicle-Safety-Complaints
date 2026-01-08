@@ -1,0 +1,475 @@
+---
+title: "NHTSA Complaints – Data Cleaning and EDA"
+author: "Poola"
+date: "December 1, 2025"
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    embed-resources: true
+editor: source
+---
+
+# Introduction
+
+The goal of this project is to explore patterns in U.S. vehicle safety complaints using real-world data from the National Highway Traffic Safety Administration (NHTSA). The dataset contains consumer complaints submitted to NHTSA about potential safety issues in vehicles, including information about the vehicle make, model, model year, mileage at the time of the complaint, and a free text description of the problem.
+
+In this first part of the project, I focus on **data cleaning and exploratory data analysis (EDA) in R**. The aim is to understand the structure and quality of the complaint data, identify key variables such as `MAKETXT` (make), `MODELTXT` (model), `YEARTXT` (model year), and `MILES` (mileage), and examine basic distributions and relationships. This EDA will provide the foundation for the second part of the project, where I will perform **clustering analysis in Python** using the cleaned dataset.
+
+The raw data file downloaded from NHTSA contains 49 columns and does not include a header row. Because of this, it is important to carefully define and assign the official column names, convert data types, and filter the dataset to the specific time period and vehicle subset relevant to the project. The narrative complaint text (`CDESCR`) will later be used for text based clustering, while numeric and categorical variables will be used for descriptive summaries and visualizations in this R phase.
+
+## Load main packages
+
+To work with the complaint data, I use a small set of core R packages. The `readr` package is used to read in the raw CSV file efficiently. The `dplyr` package provides a consistent grammar for data manipulation, including selecting columns, filtering rows, and creating new variables. The `lubridate` package simplifies working with date fields such as the complaint receipt date. Finally, `ggplot2` is used to create the visualizations for the exploratory data analysis.
+
+```{r}
+library(readr)
+library(dplyr)
+library(lubridate)
+library(ggplot2)
+```
+
+## Import raw complaints data
+
+In this step, I load the file into R using `read_csv()`, treating all columns as character variables initially.
+
+Read the complaints CSV without header row
+```{r}
+complaints_raw <- read_csv("data/complaints_data.csv",
+  col_types = cols(.default = "c"),  # everything as character for now
+  show_col_types = FALSE
+)
+
+```
+Now defining the 49 column names (from the NHTSA layout) and assign them
+```{r}
+cmpl_names <- c(
+  "CMPLID","ODINO","MFR_NAME","MAKETXT","MODELTXT","YEARTXT","CRASH",
+  "FAILDATE","FIRE","INJURED","DEATHS","COMPDESC","CITY","STATE","VIN",
+  "DATEA","LDATE","MILES","OCCURENCES","CDESCR","CMPL_TYPE","POLICE_RPT_YN",
+  "PURCH_DT","ORIG_OWNER_YN","ANTI_BRAKES_YN","CRUISE_CONT_YN","NUM_CYLS",
+  "DRIVE_TRAIN","FUEL_SYS","FUEL_TYPE","TRANS_TYPE","VEH_SPEED","DOT",
+  "TIRE_SIZE","LOC_OF_TIRE","TIRE_FAIL_TYPE","ORIG_EQUIP_YN","MANUF_DT",
+  "SEAT_TYPE","RESTRAINT_TYPE","DEALER_NAME","DEALER_TEL","DEALER_CITY",
+  "DEALER_STATE","DEALER_ZIP","PROD_TYPE","REPAIRED_YN","MEDICAL_ATTN",
+  "VEHICLES_TOWED_YN"
+)
+
+colnames(complaints_raw) <- cmpl_names
+
+```
+## Selecting key variables for analysis
+
+The original NHTSA complaint file contains 49 columns, including many fields such as dealer contact information and detailed tire data that are not needed for this project. To simplify the analysis, I first create a narrower data frame that keeps only the variables that are directly relevant for my EDA and later clustering.
+
+The selected columns are:
+
+- **MFR_NAME** – manufacturer name  
+- **MAKETXT** – vehicle make (e.g., TESLA, FORD, TOYOTA)  
+- **MODELTXT** – vehicle model (e.g., MODEL 3, CAMRY)  
+- **YEARTXT** – model year  
+- **STATE** – U.S. state where the complaint was filed  
+- **LDATE** – complaint received date  
+- **MILES** – odometer reading at the time of complaint  
+- **CRASH**, **INJURED**, **DEATHS** – basic severity indicators  
+- **COMPDESC** – component description (e.g., SERVICE BRAKES, ELECTRICAL SYSTEM)  
+- **CDESCR** – full free text description of the complaint  
+- **PROD_TYPE** – product type (used later to filter to vehicle complaints)
+
+Focusing on these 13 columns keeps the dataset manageable while preserving the information needed to understand complaint patterns by make, model, year, and mileage.
+
+```{r}
+complaints_small <- complaints_raw %>%
+select(
+MFR_NAME, MAKETXT, MODELTXT, YEARTXT,
+STATE, LDATE, MILES, CRASH, INJURED, DEATHS,
+COMPDESC, CDESCR, PROD_TYPE
+)
+
+glimpse(complaints_small)
+```
+Convert data types
+```{r}
+complaints_small <- complaints_small %>%
+mutate(
+YEARTXT = as.integer(YEARTXT),
+LDATE   = ymd(LDATE),        # converts YYYYMMDD to Date
+MILES   = as.numeric(MILES),
+INJURED = as.integer(INJURED),
+DEATHS  = as.integer(DEATHS)
+)
+```
+## Filtering the dataset to the study scope
+
+To focus the analysis on a consistent and meaningful subset of complaints, I apply several filters.  
+First, I keep only records where `PROD_TYPE == "V"`, ensuring I am analyzing **vehicle complaints** and not equipment or tire related reports.  
+
+Next, I restrict the dataset to **model years 2020–2024**, since this project centers on recent vehicles and aligns with the data downloaded from NHTSA.  
+
+Finally, I select complaints for three major manufacturers **Tesla, Toyota, and Ford** to allow clear comparisons across makes with substantial complaint volumes.  
+
+This filtering step reduces noise in the dataset and creates a focused sample suitable for EDA and clustering.
+
+```{r}
+# Define the filters here
+
+year_min <- 2020
+year_max <- 2024
+
+target_makes <- c("TESLA","TOYOTA", "FORD")  
+
+complaints_filtered <- complaints_small %>%
+filter(
+PROD_TYPE == "V",                      # only vehicles
+!is.na(YEARTXT),
+YEARTXT >= year_min,
+YEARTXT <= year_max,
+MAKETXT %in% target_makes
+)
+
+# Check counts by make/model/year
+
+complaints_filtered %>%
+count(MAKETXT, MODELTXT, YEARTXT, sort = TRUE)
+
+```
+## Cleaning text fields and removing incomplete records
+
+Before running EDA, I clean the free text complaint descriptions and remove incomplete rows.  
+First, I replace missing complaint text (`CDESCR`) with an empty string and use `str_squish()` to remove extra spaces, tabs, or newline characters.  
+
+Next, I filter out complaints with extremely short descriptions (less than 50 characters). These entries usually contain little or no meaningful information and are not useful for later clustering or text analysis.  
+
+Finally, I remove rows that are missing any of the key variables needed for analysis, including vehicle make, model, model year, and mileage.  
+After applying these steps, the dataset is reduced to a cleaner and more reliable set of complaints that can be used for visualization and clustering.
+
+```{r}
+complaints_clean <- complaints_filtered %>%
+mutate(
+CDESCR = ifelse(is.na(CDESCR), "", CDESCR),
+CDESCR = stringr::str_squish(CDESCR)   # remove extra spaces / newlines
+) %>%
+
+filter(nchar(CDESCR) >= 50) %>%   # Drop very short complaints (less than 50 characters)
+
+# Remove rows with missing key variables if needed
+
+filter(
+!is.na(MAKETXT),
+!is.na(MODELTXT),
+!is.na(YEARTXT),
+!is.na(MILES)
+
+)
+
+# Check final structure
+
+glimpse(complaints_clean)
+
+# Rows kept
+
+nrow(complaints_clean)
+
+```
+Saving the cleaned dataset for R EDA and Python clustering
+```{r}
+write_csv(complaints_clean, "nhtsa_clean_subset.csv")
+
+```
+# Exploratory Data Analysis (EDA)
+Now, getting started with EDA 
+
+## Basic summaries
+
+Before creating visualizations, I start with simple summary counts to understand how the cleaned dataset is distributed across key variables.  
+First, I look at the number of complaints for each vehicle make to see which manufacturers contribute the most records. Then, I summarize the number of complaints per model year. These counts give a quick sense of the dataset’s structure and show where complaint activity is concentrated, which helps guide the rest of the EDA.
+
+```{r}
+# Number of complaints per make
+
+complaints_clean %>%
+count(MAKETXT, sort = TRUE)
+
+# Number of complaints per year
+
+complaints_clean %>%
+count(YEARTXT, sort = TRUE)
+
+```
+### Text Length Distribution
+
+Before performing any text based clustering later in Python, it is useful to examine how long the complaint narratives are. Here I calculate the character length of each complaint and visualize its distribution to understand the overall structure and richness of the textual data.
+
+```{r}
+
+complaints_clean <- complaints_clean %>%
+mutate(text_len = nchar(CDESCR))
+
+complaints_clean %>%
+summarise(
+n = n(),
+min_len = min(text_len),
+median_len = median(text_len),
+p90_len = quantile(text_len, 0.9),
+max_len = max(text_len)
+)
+
+ggplot(complaints_clean, aes(x = text_len)) +
+geom_histogram(bins = 50, fill = "steelblue", alpha = 0.8) +
+labs(
+title = "Distribution of Complaint Narrative Length",
+x = "Number of characters in CDESCR",
+y = "Count"
+) +
+theme_minimal()
+
+# Create image folder 
+dir.create("figs", showWarnings = FALSE)
+
+# Save the plot
+ggsave("figs/text-length-hist.png", width = 8, height = 5, dpi = 300)
+
+```
+> The complaint narratives vary widely in length, with most falling between 400 and 800 characters and a long tail of much longer descriptions. This indicates that many complaints contain substantial detail, making the text field suitable for later clustering and text analysis.
+
+### Spearman correlation matrix (numeric features)
+
+To understand how the main numeric variables are related, I compute a Spearman correlation matrix. This helps identify monotonic relationships between model year, mileage, injury counts, death counts, and complaint date before moving to more complex analysis.
+
+```{r}
+# Choose numeric variables for correlation
+num_data <- complaints_clean %>%
+  transmute(
+    year   = as.numeric(YEARTXT),
+    miles  = as.numeric(MILES),
+    injured = as.numeric(INJURED),
+    deaths  = as.numeric(DEATHS),
+    date    = as.numeric(LDATE)
+  )
+
+# Compute Spearman correlation
+cor_mat <- cor(num_data, use = "pairwise.complete.obs", method = "spearman")
+corrplot::corrplot(cor_mat, method = "circle", tl.cex = 0.5)
+
+# Save Spearman correlation plot
+png("figs/spearman-corrplot.png", width = 1400, height = 1400, res = 150)
+corrplot::corrplot(cor_mat, method = "circle", tl.cex = 0.5)
+dev.off()
+```
+> The correlation matrix shows very strong positive correlations along the diagonal and between closely related variables such as year and date, and injured and deaths. Mileage has only weak correlations with the other numeric features, suggesting that no single numeric variable is strongly driving the others, which is useful for later clustering.
+
+## Distribution plots for key numeric features
+
+### Mileage distribution 
+
+This overall mileage histogram helps reveal the typical usage level of vehicles in the dataset and shows whether there are extreme high mileage values.
+
+```{r}
+ggplot(complaints_clean, aes(x = MILES)) +
+  geom_histogram(bins = 50, fill = "blue", color = "white") +
+  labs(
+    title = "Distribution of Mileage at Complaint (All Vehicles)",
+    x = "Mileage",
+    y = "Number of Complaints"
+  ) +
+  theme_minimal()
+ggsave("figs/mileage-hist-all.png", width = 8, height = 5, dpi = 300)
+```
+> The mileage distribution is heavily right-skewed, most complaints occur at relatively low to moderate mileage, while a small number of vehicles have extremely high odometer readings. These very high values create a long tail and will later motivate using capped or trimmed plots when focusing on the central part of the distribution.
+
+### Mileage distribution by make
+
+To compare how usage levels differ across manufacturers, I plot separate mileage histograms for Ford, Tesla, and Toyota. Faceting by make helps reveal whether certain brands tend to receive complaints at higher or lower mileage ranges.
+
+```{r}
+ggplot(complaints_clean, aes(x = MILES)) +
+  geom_histogram(bins = 40, fill = "darkorange", color = "white") +
+  facet_wrap(~ MAKETXT, scales = "free_y") +
+  labs(
+    title = "Mileage Distribution by Make",
+    x = "Mileage",
+    y = "Number of Complaints"
+  ) +
+  theme_minimal()
+ggsave("figs/mileage-hist-by-make.png", width = 10, height = 5, dpi = 300)
+```
+> All three manufacturers show a strongly right-skewed mileage distribution, but Tesla complaints occur at noticeably lower mileage compared to Ford and Toyota. Ford shows the widest spread and the highest counts at moderate and higher mileage, reflecting an older fleet and longer usage before issues are reported.
+
+### Complaints by model year
+
+To understand how complaint activity varies across recent vehicle years, I plot the number of complaints for each model year from 2020 to 2024. This helps identify which years contribute most heavily to the dataset.
+
+```{r}
+ggplot(complaints_clean, aes(x = factor(YEARTXT))) +
+  geom_bar(fill = "seagreen", color = "white") +
+  labs(
+    title = "Number of Complaints by Model Year",
+    x = "Model Year",
+    y = "Count"
+  ) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 0, hjust = 1))
+ggsave("figs/complaints-by-year.png", width = 8, height = 5, dpi = 300)
+```
+> The number of complaints decreases steadily from model year 2020 to 2024. Older model years, such as 2020 and 2021, have significantly more complaints simply because they have been on the road longer and have had more time to accumulate issues, while newer model years have had less exposure time for problems to appear or be reported.
+
+### Mileage at complaint by make
+
+To compare usage patterns across manufacturers, I use boxplots to show the distribution of mileage at the time a complaint was filed for Ford, Tesla, and Toyota. This helps highlight differences in median mileage, spread, and the presence of extreme outliers for each make.
+
+```{r}
+ggplot(complaints_clean, aes(x = MAKETXT, y = MILES)) +
+  geom_boxplot(fill = "skyblue", outlier.alpha = 0.7) +
+  labs(
+    title = "Mileage at Complaint by Make",
+    x = "Make",
+    y = "Mileage"
+  ) +
+  theme_minimal()+
+  theme(axis.text.x = element_text(angle = 0, hjust = 1))
+ggsave("figs/mileage-box-by-make.png", width = 8, height = 5, dpi = 300)
+```
+> All three manufacturers show strongly skewed mileage distributions with several extreme high mileage outliers, especially for Ford. Tesla complaints occur at much lower mileage on average, while Ford and Toyota show wider spreads and higher upper ranges, reflecting older vehicles and longer time in service before issues are reported.
+
+### Mileage at Complaint by Model Year
+
+To examine whether newer vehicles accumulate fewer miles before a complaint is filed, I plotted a boxplot of mileage grouped by model year. This helps visualize how usage levels differ across recent model years and highlights any unusual high mileage outliers.
+
+```{r}
+ggplot(complaints_clean, aes(x = factor(YEARTXT), y = MILES)) +
+  geom_boxplot(fill = "orange", outlier.alpha = 0.7) +
+  labs(
+    title = "Mileage at Complaint by Model Year",
+    x = "Model Year",
+    y = "Mileage"
+  ) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 0, hjust = 1))
+ggsave("figs/mileage-box-by-year.png", width = 8, height = 5, dpi = 300)
+```
+> As expected, older model years (2020–2021) show higher mileage at the time of complaint, while newer vehicles from 2023–2024 have much lower mileage since they are relatively new. All years still contain extreme outliers, but the central tendency steadily decreases for newer models, confirming a clear age related mileage pattern.
+
+### Mileage by Model Year, Faceted by Make
+
+To compare how mileage patterns differ across manufacturers, I plotted mileage by model year separately for Ford, Tesla, and Toyota. Faceting allows each brand’s trend to be viewed independently while keeping the same scale for fair comparison.
+
+```{r}
+ggplot(complaints_clean, aes(x = factor(YEARTXT), y = MILES)) +
+  geom_boxplot(fill = "green", outlier.alpha = 0.7) +
+  facet_wrap(~ MAKETXT) +
+  labs(
+    title = "Mileage by Model Year, Faceted by Make",
+    x = "Model Year",
+    y = "Mileage"
+  ) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+ggsave("figs/mileage-box-by-make-year.png", width = 12, height = 6, dpi = 300)
+```
+> Across all three manufacturers, older model years consistently show higher mileage at the time of complaint, while newer vehicles (2023–2024) have much lower mileage as expected. Ford exhibits the widest spread and the largest extreme outliers, Tesla complaints cluster at relatively low mileage, and Toyota shows moderate, stable mileage patterns between the two.
+
+### Mileage by Make (Capped at 200k)
+
+Some complaints contain extremely high mileage values, which stretch the y-axis and make the main distribution difficult to interpret. To improve readability, I capped the plot at 200,000 miles to better visualize the typical range of mileage at complaint.
+
+```{r}
+ggplot(complaints_clean, aes(x = MAKETXT, y = MILES)) +
+  geom_boxplot(fill = "skyblue", outlier.alpha = 0.5) +
+  coord_cartesian(ylim = c(0, 200000)) +
+  labs(
+    title = "Mileage at Complaint by Make (Capped at 200k)",
+    x = "Make",
+    y = "Mileage"
+  ) +
+  theme_minimal()
+ggsave("figs/mileage-box-by-make-cap200k.png", width = 8, height = 5, dpi = 300)
+```
+> After capping the axis, Ford shows the highest median mileage and the widest spread, indicating that many Ford complaints occur at higher usage levels. Tesla complaints remain tightly clustered at low mileage, while Toyota displays a moderate, more balanced distribution between the two.
+
+### Outliers based on the IQR rule
+
+Because the mileage distribution is highly skewed, I use the interquartile range (IQR) rule to formally identify extreme mileage values. This provides a numeric definition of what counts as an outlier and helps explain why the earlier boxplots were dominated by a few very large values.
+
+Compute IQR bounds
+```{r}
+miles_stats <- complaints_clean %>%
+  summarise(
+    Q1 = quantile(MILES, 0.25, na.rm = TRUE),
+    Q3 = quantile(MILES, 0.75, na.rm = TRUE)
+  )
+
+IQR_val <- miles_stats$Q3 - miles_stats$Q1
+lower_bound <- miles_stats$Q1 - 1.5 * IQR_val
+upper_bound <- miles_stats$Q3 + 1.5 * IQR_val
+
+miles_stats
+lower_bound
+upper_bound
+```
+> The first and third quartiles for mileage are about 1,800 and 35,000 miles, so the central 50% of complaints fall within this range. Using the IQR rule, any mileage above roughly 85,000 miles is considered an outlier; these high mileage cases are relatively rare but create the long right tail seen in the histograms and boxplots. I do not remove these records from the dataset, but I use capped or trimmed plots to visualize the main distribution more clearly.
+
+Identify outliers
+```{r}
+miles_outliers <- complaints_clean %>%
+  filter(MILES < lower_bound | MILES > upper_bound)
+
+nrow(miles_outliers)
+
+```
+> Using the IQR rule, a total of 274 mileage values fall outside the acceptable range (below 48,000 or above 84,800 miles). These extreme observations represent only a small fraction of the dataset and are kept for reference, but they help explain why the mileage distribution shows such a long right tail in earlier plots.
+
+We will see how they’re distributed by make/year:
+```{r}
+miles_outliers %>%
+  count(MAKETXT, sort = TRUE)
+
+miles_outliers %>%
+  count(YEARTXT, sort = TRUE)
+
+```
+> Most mileage outliers come from 2020 and 2021, meaning older vehicles in the filtered range tend to accumulate extremely high mileage before a complaint is filed.
+
+> Outliers are heavily concentrated in Ford vehicles (247 cases), while Toyota has far fewer (25) and Tesla has very few (2). This pattern suggests that brand usage patterns strongly influence extreme mileage complaints.
+
+
+Make a plot of non-outliers only (for clarity)
+```{r}
+complaints_no_outliers <- complaints_clean %>%
+  filter(MILES >= lower_bound, MILES <= upper_bound)
+
+ggplot(complaints_no_outliers, aes(x = MAKETXT, y = MILES)) +
+  geom_boxplot(fill = "skyblue", outlier.alpha = 0.5) +
+  labs(
+    title = "Mileage at Complaint by Make (Outliers Removed for Plot Only)",
+    x = "Make",
+    y = "Mileage"
+  ) +
+  theme_minimal()
+ggsave("figs/mileage-box-make-no-outliers.png",
+       width = 8, height = 5, dpi = 300)
+```
+> The original mileage boxplots were flattened because several complaints contained extreme mileage values. After identifying outliers using the IQR rule, I created a visualization with outliers removed for plotting only. This allows the central distribution to be seen clearly. Ford complaints tend to involve higher mileage vehicles compared to Tesla and Toyota, which is expected because Ford vehicles in the dataset are generally older with higher accumulated mileage. Tesla shows the lowest mileage distribution due to being newer model years (2018–2024). Outliers were not deleted from the analysis dataset.
+
+Saving the cleaned dataset for Python clustering
+```{r}
+write_csv(complaints_clean, "complaints_clean.csv")
+
+```
+# Summary of EDA
+
+In this EDA, I cleaned the NHTSA complaints dataset, selected the key variables, fixed data types, removed incomplete records, and filtered the data to Ford, Tesla, and Toyota vehicles from model years 2020–2024. After cleaning, I kept 5,435 valid complaints.
+
+Mileage, year, and text length distributions were explored using histograms, boxplots, and summary tables. Mileage was highly skewed, and using the IQR rule it was identified 274 outliers, mostly from older Ford vehicles. These outliers were not removed from the dataset but were excluded in some plots to improve readability.
+
+Overall, the visualizations showed that:
+
+- 2020 vehicles have the highest number of complaints.
+
+- Tesla complaints generally occur at lower mileage.
+
+- Toyota and Ford have wider mileage ranges, with Ford showing the most high mileage outliers.
+
+- The text length analysis confirmed that most complaint descriptions are detailed enough for later analysis.
+
+- This completes the R based EDA process. The cleaned dataset is now ready for scaling and clustering in Python.
+
